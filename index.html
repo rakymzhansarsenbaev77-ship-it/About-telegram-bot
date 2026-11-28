@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Оставить заявку</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      overflow-x: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      color: #1e1b4b;
+      background: linear-gradient(-45deg, #4f46e5, #7c3aed, #db2777, #0ea5e9);
+      background-size: 400% 400%;
+      animation: gradient 15s ease infinite;
+    }
+
+    /* Плавающие круги на фоне */
+    .blobs {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .blobs span {
+      position: absolute;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.14);
+      animation: float 12s ease-in-out infinite;
+    }
+
+    .blobs span:nth-child(1) { width: 220px; height: 220px; top: 8%; left: 10%; }
+    .blobs span:nth-child(2) { width: 140px; height: 140px; bottom: 12%; left: 22%; animation-delay: -4s; }
+    .blobs span:nth-child(3) { width: 280px; height: 280px; bottom: -60px; right: 8%; animation-delay: -7s; }
+    .blobs span:nth-child(4) { width: 90px; height: 90px; top: 14%; right: 18%; animation-delay: -2s; }
+
+    .card {
+      position: relative;
+      width: 100%;
+      max-width: 420px;
+      padding: 40px 32px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      border-radius: 24px;
+      box-shadow: 0 24px 60px rgba(30, 27, 75, 0.35);
+      animation: card-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    }
+
+    /* Элементы формы появляются по очереди */
+    .appear {
+      animation: fade-up 0.5s ease backwards;
+      animation-delay: calc(var(--i) * 0.1s + 0.2s);
+    }
+
+    .card h1 {
+      font-size: 28px;
+      text-align: center;
+    }
+
+    .subtitle {
+      margin: 8px 0 28px;
+      font-size: 15px;
+      text-align: center;
+      color: #6b7280;
+    }
+
+    .card label {
+      display: block;
+      margin-bottom: 18px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .card input,
+    .card textarea {
+      width: 100%;
+      margin-top: 8px;
+      padding: 13px 14px;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 400;
+      color: inherit;
+      background: #f5f5fb;
+      border: 2px solid transparent;
+      border-radius: 12px;
+      outline: none;
+      transition: border-color 0.25s, background 0.25s, box-shadow 0.25s, transform 0.25s;
+    }
+
+    .card textarea {
+      resize: vertical;
+    }
+
+    .card input:hover,
+    .card textarea:hover {
+      background: #eeeef9;
+    }
+
+    .card input:focus,
+    .card textarea:focus {
+      background: #fff;
+      border-color: #7c3aed;
+      box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.15);
+      transform: translateY(-2px);
+    }
+
+    .card input:user-invalid {
+      border-color: #e11d48;
+    }
+
+    .form-error {
+      margin-top: 12px;
+      font-size: 14px;
+      text-align: center;
+      color: #e11d48;
+    }
+
+    .form-error:empty {
+      display: none;
+    }
+
+    .form-error a {
+      display: block;
+      margin-top: 6px;
+      font-size: 20px;
+      font-weight: 700;
+      color: #4f46e5;
+    }
+
+    .card button:disabled {
+      opacity: 0.7;
+      cursor: wait;
+      transform: none;
+      box-shadow: none;
+    }
+
+    .card button:disabled::after {
+      display: none;
+    }
+
+    /* Скрытое поле-ловушка для спам-ботов */
+    .trap {
+      position: absolute;
+      left: -9999px;
+    }
+
+    .shake {
+      animation: shake 0.4s ease;
+    }
+
+    .card button {
+      position: relative;
+      overflow: hidden;
+      width: 100%;
+      padding: 15px;
+      font: inherit;
+      font-size: 16px;
+      font-weight: 600;
+      color: #fff;
+      background: linear-gradient(90deg, #4f46e5, #9333ea, #db2777);
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+
+    .card button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px rgba(124, 58, 237, 0.4);
+    }
+
+    .card button:active {
+      transform: scale(0.97);
+    }
+
+    .card button:focus-visible {
+      outline: 3px solid #1e1b4b;
+      outline-offset: 3px;
+    }
+
+    /* Блик, пробегающий по кнопке */
+    .card button::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -100%;
+      width: 60%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+      transform: skewX(-20deg);
+      transition: left 0.5s;
+    }
+
+    .card button:hover::after {
+      left: 140%;
+    }
+
+    /* Экран «Спасибо» */
+    .success {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 32px;
+      text-align: center;
+      visibility: hidden;
+      opacity: 0;
+      transition: opacity 0.3s, visibility 0s 0.3s;
+    }
+
+    .success h2 {
+      margin: 20px 0 8px;
+      font-size: 24px;
+    }
+
+    .success p {
+      margin-bottom: 28px;
+      color: #6b7280;
+    }
+
+    .check {
+      width: 90px;
+      height: 90px;
+      fill: none;
+      stroke: #16a34a;
+      stroke-width: 4;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .check circle,
+    .check path {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+    }
+
+    .content {
+      transition: opacity 0.3s;
+    }
+
+    .card.sent .content {
+      visibility: hidden;
+      opacity: 0;
+    }
+
+    .card.sent .success {
+      visibility: visible;
+      opacity: 1;
+      transition: opacity 0.3s;
+    }
+
+    .card.sent .check { animation: pop 0.5s ease 0.1s backwards; }
+    .card.sent .check circle { animation: draw 0.6s ease 0.1s forwards; }
+    .card.sent .check path { animation: draw 0.4s ease 0.6s forwards; }
+
+    /* Переключатель вкладок */
+    .tabs {
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      width: 100%;
+      max-width: 320px;
+      margin-bottom: 24px;
+      padding: 5px;
+      background: rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(12px);
+      border-radius: 16px;
+    }
+
+    .tabs::before {
+      content: "";
+      position: absolute;
+      top: 5px;
+      bottom: 5px;
+      left: 5px;
+      width: calc(50% - 5px);
+      background: #fff;
+      border-radius: 12px;
+      transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .tabs.admin::before {
+      transform: translateX(100%);
+    }
+
+    .tabs button {
+      position: relative;
+      padding: 10px;
+      font: inherit;
+      font-size: 15px;
+      font-weight: 600;
+      color: #fff;
+      background: none;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: color 0.35s;
+    }
+
+    .tabs button[aria-pressed="true"] {
+      color: #4f46e5;
+    }
+
+    .tabs button:focus-visible {
+      outline: 3px solid #1e1b4b;
+    }
+
+    .view {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      width: 100%;
+      margin: auto 0;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    /* Админка */
+    .panel {
+      width: 100%;
+      max-width: 900px;
+      padding: 32px;
+      background: rgba(243, 242, 251, 0.96);
+      border-radius: 24px;
+      box-shadow: 0 24px 60px rgba(30, 27, 75, 0.35);
+      animation: card-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    }
+
+    .panel h1 {
+      font-size: 28px;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin: 20px 0;
+    }
+
+    .stat,
+    .request,
+    .empty {
+      background: #fff;
+      border-radius: 16px;
+      box-shadow: 0 4px 16px rgba(30, 27, 75, 0.07);
+    }
+
+    .stat {
+      padding: 16px;
+      font-size: 14px;
+      color: #6b7280;
+      transition: transform 0.2s;
+    }
+
+    .stat:hover {
+      transform: translateY(-3px);
+    }
+
+    .stat strong {
+      display: block;
+      margin-top: 4px;
+      font-size: 28px;
+      color: #1e1b4b;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .panel input,
+    .panel select,
+    .panel .delete {
+      font: inherit;
+      font-size: 15px;
+      color: inherit;
+      border: 2px solid transparent;
+      border-radius: 10px;
+      outline: none;
+      transition: border-color 0.2s, background 0.2s, transform 0.2s;
+    }
+
+    .panel input,
+    .panel select {
+      padding: 10px 12px;
+      background: #fff;
+    }
+
+    .panel input {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .panel input:focus,
+    .panel select:focus,
+    .panel .delete:focus-visible {
+      border-color: #7c3aed;
+    }
+
+    .list {
+      display: grid;
+      gap: 12px;
+      list-style: none;
+    }
+
+    .request {
+      padding: 20px;
+      border-left: 6px solid #4f46e5;
+    }
+
+    .request.progress { border-left-color: #f59e0b; }
+    .request.done { border-left-color: #16a34a; }
+
+    .request.enter {
+      animation: fade-up 0.4s ease backwards;
+    }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .name {
+      font-size: 18px;
+      overflow-wrap: anywhere;
+    }
+
+    .date {
+      font-size: 13px;
+      color: #6b7280;
+    }
+
+    .phone {
+      margin-top: 6px;
+      font-weight: 600;
+    }
+
+    .comment {
+      margin-top: 8px;
+      color: #4b5563;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .actions {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .panel .actions select {
+      background: #f5f5fb;
+    }
+
+    .panel .delete {
+      padding: 10px 16px;
+      color: #be123c;
+      background: #ffe4e6;
+      cursor: pointer;
+    }
+
+    .panel .delete:hover {
+      background: #fecdd3;
+      transform: translateY(-2px);
+    }
+
+    .empty {
+      padding: 48px 20px;
+      text-align: center;
+      color: #6b7280;
+    }
+
+    @media (max-width: 600px) {
+      .panel { padding: 24px 16px; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+      .toolbar { flex-direction: column; }
+    }
+
+    @keyframes gradient {
+      0%, 100% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+    }
+
+    @keyframes float {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(30px, -40px) scale(1.1); }
+    }
+
+    @keyframes card-in {
+      from { opacity: 0; transform: translateY(40px) scale(0.95); }
+    }
+
+    @keyframes fade-up {
+      from { opacity: 0; transform: translateY(16px); }
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-8px); }
+      75% { transform: translateX(8px); }
+    }
+
+    @keyframes pop {
+      from { transform: scale(0.4); }
+      70% { transform: scale(1.15); }
+    }
+
+    @keyframes draw {
+      to { stroke-dashoffset: 0; }
+    }
+
+    /* Для тех, кто отключил анимации в системе */
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-delay: 0s !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="blobs" aria-hidden="true">
+    <span></span><span></span><span></span><span></span>
+  </div>
+
+  <nav class="tabs" id="tabs" aria-label="Разделы">
+    <button type="button" data-view="form">Заявка</button>
+    <button type="button" data-view="admin">Админка</button>
+  </nav>
+
+  <div class="view" id="view-form">
+  <main class="card" id="card">
+    <div class="content">
+      <h1 class="appear" style="--i: 0">Оставить заявку</h1>
+      <p class="subtitle appear" style="--i: 1">Заполните форму, это займёт меньше минуты</p>
+
+      <form id="request-form">
+        <label class="appear" style="--i: 2">
+          Имя
+          <input type="text" name="name" placeholder="Ваше имя" autocomplete="name" maxlength="100" pattern=".*\S.*" title="Введите имя" required>
+        </label>
+
+        <label class="appear" style="--i: 3">
+          Телефон
+          <input type="tel" name="phone" placeholder="+7 700 000 00 00" autocomplete="tel" pattern="\+?[0-9\s\(\)\-]{10,20}" title="Введите номер телефона, например +7 700 000 00 00" required>
+        </label>
+
+        <label class="appear" style="--i: 4">
+          Комментарий
+          <textarea name="comment" rows="4" maxlength="1000" placeholder="Что вас интересует?"></textarea>
+        </label>
+
+        <div class="trap" aria-hidden="true">
+          <input type="text" name="hp_field" tabindex="-1" autocomplete="off">
+        </div>
+
+        <div class="appear" style="--i: 5">
+          <button type="submit" id="submit">Отправить</button>
+        </div>
+      </form>
+      <div class="form-error" id="form-error" role="alert"></div>
+    </div>
+
+    <div class="success">
+      <svg class="check" viewBox="0 0 52 52" aria-hidden="true">
+        <circle cx="26" cy="26" r="23" pathLength="1" />
+        <path d="M15 27l7 7 15-16" pathLength="1" />
+      </svg>
+      <div role="status" id="status"></div>
+      <button type="button" id="again">Отправить ещё одну</button>
+    </div>
+  </main>
+  </div>
+
+  <div class="view" id="view-admin" hidden>
+  <main class="panel">
+    <h1>Все заявки</h1>
+
+    <section class="stats">
+      <div class="stat">Всего <strong id="count-all">0</strong></div>
+      <div class="stat">Новые <strong id="count-new">0</strong></div>
+      <div class="stat">В работе <strong id="count-progress">0</strong></div>
+      <div class="stat">Готовые <strong id="count-done">0</strong></div>
+    </section>
+
+    <div class="toolbar">
+      <input type="search" id="search" placeholder="Поиск по имени, телефону или комментарию" aria-label="Поиск">
+      <select id="filter" aria-label="Фильтр по статусу">
+        <option value="all">Все статусы</option>
+        <option value="new">Новые</option>
+        <option value="progress">В работе</option>
+        <option value="done">Готовые</option>
+      </select>
+    </div>
+
+    <ul class="list" id="list"></ul>
+    <p class="empty" id="empty" hidden></p>
+  </main>
+  </div>
+
+  <template id="request-template">
+    <li class="request">
+      <div class="row">
+        <h2 class="name"></h2>
+        <time class="date"></time>
+      </div>
+      <p class="phone"></p>
+      <p class="comment"></p>
+      <div class="actions">
+        <select class="status" aria-label="Статус заявки">
+          <option value="new">Новая</option>
+          <option value="progress">В работе</option>
+          <option value="done">Готова</option>
+        </select>
+        <button type="button" class="delete">Удалить</button>
+      </div>
+    </li>
+  </template>
+
+  <script>
+    // Заявки уходят в Telegram через /api/send. Для вкладки «Админка» копия
+    // отправленных заявок хранится в localStorage, то есть только в этом браузере.
+    const STORAGE_KEY = 'requests';
+
+    function loadRequests() {
+      try {
+        const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        return Array.isArray(data) ? data : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveRequests(requests) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
+    }
+
+    function addRequest({ name, phone, comment }) {
+      const requests = loadRequests();
+      requests.push({
+        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+        name: name.trim(),
+        phone: phone.trim(),
+        comment: comment.trim(),
+        status: 'new',
+        createdAt: new Date().toISOString(),
+      });
+      saveRequests(requests);
+    }
+
+    // ----- Форма заявки -----
+    {
+      const card = document.getElementById('card');
+      const form = document.getElementById('request-form');
+      const status = document.getElementById('status');
+      const again = document.getElementById('again');
+      const formError = document.getElementById('form-error');
+      const submit = document.getElementById('submit');
+
+      async function sendRequest(data) {
+        const response = await fetch('/api/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data),
+          signal: AbortSignal.timeout(15000),
+        });
+        const result = await response.json();
+        if (!response.ok || result.ok !== true) throw new Error('not sent');
+      }
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault(); // не перезагружаем страницу
+        if (submit.disabled) return; // уже отправляем
+
+        const data = Object.fromEntries(new FormData(form));
+        formError.textContent = '';
+        submit.disabled = true;
+        submit.textContent = 'Отправляем…';
+
+        try {
+          await sendRequest(data);
+        } catch {
+          // Поля не очищаем, чтобы можно было попробовать ещё раз
+          formError.innerHTML = 'Не удалось отправить заявку. Позвоните нам: <a href="tel:+77771234567">+7 777 123 45 67</a>';
+          return;
+        } finally {
+          submit.disabled = false;
+          submit.textContent = 'Отправить';
+        }
+
+        // Заявка уже отправлена: сбой локального сохранения не считаем ошибкой
+        try {
+          addRequest(data);
+        } catch {}
+
+        status.innerHTML = '<h2>Спасибо!</h2><p>Ваша заявка отправлена.</p>';
+        card.classList.add('sent');
+        form.reset();
+        again.focus();
+      });
+
+      again.addEventListener('click', () => {
+        card.classList.remove('sent');
+        status.innerHTML = '';
+        form.elements.name.focus({ preventScroll: true });
+      });
+
+      // Поле с ошибкой «трясётся»
+      form.querySelectorAll('input').forEach((input) => {
+        input.addEventListener('invalid', () => input.classList.add('shake'));
+        input.addEventListener('animationend', () => input.classList.remove('shake'));
+      });
+    }
+
+    // ----- Админка и вкладки -----
+    {
+      const list = document.getElementById('list');
+      const empty = document.getElementById('empty');
+      const search = document.getElementById('search');
+      const filter = document.getElementById('filter');
+      const template = document.getElementById('request-template');
+
+      function render(animate = false) {
+        const requests = loadRequests();
+
+        document.getElementById('count-all').textContent = requests.length;
+        for (const status of ['new', 'progress', 'done']) {
+          document.getElementById('count-' + status).textContent =
+            requests.filter((r) => r.status === status).length;
+        }
+
+        const query = search.value.trim().toLowerCase();
+        const visible = requests
+          .filter((r) => filter.value === 'all' || r.status === filter.value)
+          .filter((r) => `${r.name} ${r.phone} ${r.comment}`.toLowerCase().includes(query))
+          .reverse(); // новые сверху
+
+        list.replaceChildren(...visible.map((request, index) => {
+          const item = template.content.firstElementChild.cloneNode(true);
+          item.dataset.id = request.id;
+          item.classList.add(request.status);
+          if (animate) {
+            item.classList.add('enter');
+            item.style.animationDelay = Math.min(index, 10) * 0.07 + 's';
+          }
+          // textContent, а не innerHTML: текст из формы не выполнится как код
+          item.querySelector('.name').textContent = request.name;
+          item.querySelector('.date').textContent = new Date(request.createdAt).toLocaleString('ru-RU');
+          item.querySelector('.phone').textContent = request.phone;
+          item.querySelector('.comment').textContent = request.comment;
+          item.querySelector('.status').value = request.status;
+          return item;
+        }));
+
+        empty.hidden = visible.length > 0;
+        empty.textContent = requests.length ? 'Ничего не найдено' : 'Заявок пока нет';
+      }
+
+      list.addEventListener('change', (event) => {
+        if (!event.target.matches('.status')) return;
+        const id = event.target.closest('.request').dataset.id;
+        const requests = loadRequests();
+        const request = requests.find((r) => r.id === id);
+        if (request) {
+          request.status = event.target.value;
+          saveRequests(requests);
+        }
+        render();
+      });
+
+      list.addEventListener('click', (event) => {
+        if (!event.target.matches('.delete')) return;
+        const id = event.target.closest('.request').dataset.id;
+        if (!confirm('Удалить эту заявку?')) return;
+        saveRequests(loadRequests().filter((r) => r.id !== id));
+        render();
+      });
+
+      search.addEventListener('input', () => render());
+      filter.addEventListener('change', () => render(true));
+
+      // Обновляем список, когда заявку отправили в другой вкладке браузера
+      window.addEventListener('storage', () => render());
+
+      // Переключение вкладок. Адрес с #admin открывает сразу админку
+      const tabs = document.getElementById('tabs');
+
+      function showView() {
+        const name = location.hash === '#admin' ? 'admin' : 'form';
+        document.getElementById('view-form').hidden = name !== 'form';
+        document.getElementById('view-admin').hidden = name !== 'admin';
+        tabs.classList.toggle('admin', name === 'admin');
+        tabs.querySelectorAll('button').forEach((button) => {
+          button.setAttribute('aria-pressed', button.dataset.view === name);
+        });
+        document.title = name === 'admin' ? 'Админка — заявки' : 'Оставить заявку';
+        if (name === 'admin') render(true);
+      }
+
+      tabs.addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (button) location.hash = button.dataset.view;
+      });
+
+      window.addEventListener('hashchange', showView);
+      showView();
+    }
+  </script>
+</body>
+</html>
