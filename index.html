@@ -345,6 +345,51 @@
       font-size: 28px;
     }
 
+    .panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .panel-head h1 {
+      flex: 1;
+    }
+
+    .panel .ghost {
+      padding: 10px 16px;
+      font: inherit;
+      font-size: 15px;
+      color: #4f46e5;
+      background: #fff;
+      border: 2px solid transparent;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    .panel .ghost:focus-visible {
+      border-color: #7c3aed;
+    }
+
+    .panel-error {
+      margin-top: 12px;
+      color: #be123c;
+    }
+
+    .panel-error:empty {
+      display: none;
+    }
+
+    .card button.link {
+      margin-top: 12px;
+      padding: 8px;
+      color: #4f46e5;
+      background: none;
+    }
+
+    .card button.link:hover {
+      box-shadow: none;
+    }
+
     .stats {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
@@ -546,7 +591,7 @@
     <span></span><span></span><span></span><span></span>
   </div>
 
-  <nav class="tabs" id="tabs" aria-label="Разделы">
+  <nav class="tabs" id="tabs" aria-label="Разделы" hidden>
     <button type="button" data-view="form">Заявка</button>
     <button type="button" data-view="admin">Админка</button>
   </nav>
@@ -596,8 +641,27 @@
   </div>
 
   <div class="view" id="view-admin" hidden>
-  <main class="panel">
-    <h1>Все заявки</h1>
+  <main class="card" id="login" hidden>
+    <h1>Вход в админку</h1>
+    <p class="subtitle">Только для администратора</p>
+    <form id="login-form">
+      <label>
+        Пароль
+        <input type="password" name="password" autocomplete="current-password" required>
+      </label>
+      <button type="submit" id="login-button">Войти</button>
+    </form>
+    <div class="form-error" id="login-error" role="alert"></div>
+    <button type="button" class="link" id="back">← К форме заявки</button>
+  </main>
+
+  <main class="panel" id="panel" hidden>
+    <div class="panel-head">
+      <h1>Все заявки</h1>
+      <button type="button" class="ghost" id="refresh">Обновить</button>
+      <button type="button" class="ghost" id="logout">Выйти</button>
+    </div>
+    <p class="panel-error" id="panel-error" role="alert"></p>
 
     <section class="stats">
       <div class="stat">Всего <strong id="count-all">0</strong></div>
@@ -641,36 +705,6 @@
   </template>
 
   <script>
-    // Заявки уходят в Telegram через /api/send. Для вкладки «Админка» копия
-    // отправленных заявок хранится в localStorage, то есть только в этом браузере.
-    const STORAGE_KEY = 'requests';
-
-    function loadRequests() {
-      try {
-        const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
-        return Array.isArray(data) ? data : [];
-      } catch {
-        return [];
-      }
-    }
-
-    function saveRequests(requests) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(requests));
-    }
-
-    function addRequest({ name, phone, comment }) {
-      const requests = loadRequests();
-      requests.push({
-        id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
-        name: name.trim(),
-        phone: phone.trim(),
-        comment: comment.trim(),
-        status: 'new',
-        createdAt: new Date().toISOString(),
-      });
-      saveRequests(requests);
-    }
-
     // ----- Форма заявки -----
     {
       const card = document.getElementById('card');
@@ -711,11 +745,6 @@
           submit.textContent = 'Отправить';
         }
 
-        // Заявка уже отправлена: сбой локального сохранения не считаем ошибкой
-        try {
-          addRequest(data);
-        } catch {}
-
         status.innerHTML = '<h2>Спасибо!</h2><p>Ваша заявка отправлена.</p>';
         card.classList.add('sent');
         form.reset();
@@ -736,16 +765,58 @@
     }
 
     // ----- Админка и вкладки -----
+    // Пароль проверяет сервер (/api/admin). Заявки приходят только после входа.
     {
+      const tabs = document.getElementById('tabs');
+      const login = document.getElementById('login');
+      const loginForm = document.getElementById('login-form');
+      const loginButton = document.getElementById('login-button');
+      const loginError = document.getElementById('login-error');
+      const panel = document.getElementById('panel');
+      const panelError = document.getElementById('panel-error');
       const list = document.getElementById('list');
       const empty = document.getElementById('empty');
       const search = document.getElementById('search');
       const filter = document.getElementById('filter');
       const template = document.getElementById('request-template');
 
-      function render(animate = false) {
-        const requests = loadRequests();
+      const MESSAGES = {
+        wrong_password: 'Неверный пароль',
+        too_many_attempts: 'Слишком много попыток. Подождите 15 минут.',
+        no_password: 'В Vercel не задана переменная ADMIN_PASSWORD (минимум 8 символов).',
+        no_database: 'В Vercel не заданы SUPABASE_URL или SUPABASE_SECRET_KEY.',
+        no_tables: 'База не настроена: выполните SQL в Supabase.',
+        database_error: 'Ошибка базы данных. Попробуйте ещё раз.',
+        not_found: 'Эта заявка уже удалена.',
+      };
 
+      // Пароль помним, пока открыта эта вкладка браузера
+      let password = sessionStorage.getItem('admin-password') || '';
+      let requests = [];
+      let latest = 0; // номер последней загрузки, чтобы не показать устаревший ответ
+
+      async function api(action, extra = {}, key = password) {
+        let response, result;
+        try {
+          response = await fetch('/api/admin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...extra, action, password: key }),
+            signal: AbortSignal.timeout(15000),
+          });
+          result = await response.json();
+        } catch {
+          throw new Error('Не удалось связаться с сервером.');
+        }
+        if (!response.ok || !result.ok) {
+          const error = new Error(MESSAGES[result.error] || 'Что-то пошло не так.');
+          error.code = result.error;
+          throw error;
+        }
+        return result;
+      }
+
+      function render(animate = false) {
         document.getElementById('count-all').textContent = requests.length;
         for (const status of ['new', 'progress', 'done']) {
           document.getElementById('count-' + status).textContent =
@@ -755,8 +826,7 @@
         const query = search.value.trim().toLowerCase();
         const visible = requests
           .filter((r) => filter.value === 'all' || r.status === filter.value)
-          .filter((r) => `${r.name} ${r.phone} ${r.comment}`.toLowerCase().includes(query))
-          .reverse(); // новые сверху
+          .filter((r) => `${r.name} ${r.phone} ${r.comment}`.toLowerCase().includes(query));
 
         list.replaceChildren(...visible.map((request, index) => {
           const item = template.content.firstElementChild.cloneNode(true);
@@ -779,45 +849,108 @@
         empty.textContent = requests.length ? 'Ничего не найдено' : 'Заявок пока нет';
       }
 
+      function logout(message = '') {
+        password = '';
+        requests = [];
+        latest++;
+        sessionStorage.removeItem('admin-password');
+        list.replaceChildren();
+        loginError.textContent = message;
+        showView();
+      }
+
+      function handleError(error) {
+        if (error.code === 'wrong_password') return logout(error.message);
+        panelError.textContent = error.message;
+      }
+
+      async function load(animate = false) {
+        const number = ++latest;
+        try {
+          const result = await api('list');
+          if (number !== latest) return;
+          panelError.textContent = '';
+          const changed = JSON.stringify(result.requests) !== JSON.stringify(requests);
+          requests = result.requests;
+          if (changed || animate) render(animate);
+        } catch (error) {
+          if (number === latest) handleError(error);
+        }
+      }
+
+      async function change(action, extra) {
+        let failure;
+        try {
+          await api(action, extra);
+        } catch (error) {
+          failure = error;
+        }
+        await load();
+        render(); // возвращаем прежний статус, если сохранить не вышло
+        if (failure) handleError(failure);
+      }
+
+      loginForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const key = loginForm.elements.password.value;
+        loginError.textContent = '';
+        loginButton.disabled = true;
+        try {
+          const result = await api('list', {}, key);
+          password = key;
+          requests = result.requests;
+          sessionStorage.setItem('admin-password', key);
+          loginForm.reset();
+          panelError.textContent = '';
+          showView(false);
+          render(true);
+        } catch (error) {
+          loginError.textContent = error.message;
+        } finally {
+          loginButton.disabled = false;
+        }
+      });
+
       list.addEventListener('change', (event) => {
         if (!event.target.matches('.status')) return;
         const id = event.target.closest('.request').dataset.id;
-        const requests = loadRequests();
-        const request = requests.find((r) => r.id === id);
-        if (request) {
-          request.status = event.target.value;
-          saveRequests(requests);
-        }
-        render();
+        change('status', { id, status: event.target.value });
       });
 
       list.addEventListener('click', (event) => {
         if (!event.target.matches('.delete')) return;
         const id = event.target.closest('.request').dataset.id;
-        if (!confirm('Удалить эту заявку?')) return;
-        saveRequests(loadRequests().filter((r) => r.id !== id));
-        render();
+        if (confirm('Удалить эту заявку?')) change('delete', { id });
       });
 
       search.addEventListener('input', () => render());
       filter.addEventListener('change', () => render(true));
+      document.getElementById('refresh').addEventListener('click', () => load(true));
+      document.getElementById('logout').addEventListener('click', () => logout());
+      document.getElementById('back').addEventListener('click', () => { location.hash = 'form'; });
 
-      // Обновляем список, когда заявку отправили в другой вкладке браузера
-      window.addEventListener('storage', () => render());
+      // Новые заявки подгружаются сами раз в 30 секунд, пока админка на экране
+      setInterval(() => {
+        const busy = document.activeElement.matches('.status'); // открыт выбор статуса
+        if (password && !panel.hidden && !document.getElementById('view-admin').hidden
+            && !document.hidden && !busy) load();
+      }, 30000);
 
-      // Переключение вкладок. Адрес с #admin открывает сразу админку
-      const tabs = document.getElementById('tabs');
-
-      function showView() {
+      // Переключение разделов. Обычные посетители видят только форму,
+      // вход в админку открывается по адресу с #admin
+      function showView(refresh = true) {
         const name = location.hash === '#admin' ? 'admin' : 'form';
         document.getElementById('view-form').hidden = name !== 'form';
         document.getElementById('view-admin').hidden = name !== 'admin';
+        login.hidden = Boolean(password);
+        panel.hidden = !password;
+        tabs.hidden = !password;
         tabs.classList.toggle('admin', name === 'admin');
         tabs.querySelectorAll('button').forEach((button) => {
           button.setAttribute('aria-pressed', button.dataset.view === name);
         });
         document.title = name === 'admin' ? 'Админка — заявки' : 'Оставить заявку';
-        if (name === 'admin') render(true);
+        if (name === 'admin' && password && refresh) load(true);
       }
 
       tabs.addEventListener('click', (event) => {
@@ -825,7 +958,7 @@
         if (button) location.hash = button.dataset.view;
       });
 
-      window.addEventListener('hashchange', showView);
+      window.addEventListener('hashchange', () => showView());
       showView();
     }
   </script>

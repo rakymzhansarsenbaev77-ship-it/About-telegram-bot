@@ -1,6 +1,8 @@
 // Серверная функция Vercel: POST /api/send
-// Принимает заявку из формы и отправляет её в Telegram.
-// Токен и chat id берутся только из переменных окружения.
+// Принимает заявку из формы, отправляет её в Telegram и сохраняет в Supabase.
+// Токены и ключи берутся только из переменных окружения.
+
+const { saveLead } = require('../lib/supabase');
 
 const LIMITS = { name: 100, phone: 20, comment: 1000 };
 
@@ -77,6 +79,14 @@ module.exports = async function handler(req, res) {
     // Пишем только тип ошибки: в тексте ошибки может оказаться адрес с токеном
     console.error('Не удалось связаться с Telegram:', error.name);
     return res.status(502).json({ ok: false, error: 'telegram_error' });
+  }
+
+  // Сначала Telegram, потом база: недоступная база не мешает доставке.
+  // Заявка уже доставлена, поэтому сбой сохранения только записываем в лог
+  try {
+    await saveLead(request);
+  } catch (error) {
+    console.error('Заявка не сохранена в базу:', error.message);
   }
 
   return res.status(200).json({ ok: true });
