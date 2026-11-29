@@ -1,4 +1,4 @@
-// POST /api/auth — регистрация, вход, выход и «кто я»
+// POST /api/auth — регистрация, вход, выход, новый пароль и «кто я»
 
 const db = require('../lib/supabase');
 const { endpoint, HttpError } = require('../lib/http');
@@ -66,9 +66,25 @@ async function login(body, req, res) {
   return { user: publicUser(user) };
 }
 
+// Новый пароль по одноразовой ссылке, которую выдаёт администратор
+async function reset(body, req, res) {
+  const token = text(body.token);
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new HttpError(400, 'reset_invalid');
+  if (!validPassword(body.password)) throw new HttpError(400, 'invalid_data');
+
+  await limit(`reset:${clientIp(req)}`, 10);
+
+  const user = await auth.resetPassword(token, body.password);
+  if (!user) throw new HttpError(400, 'reset_invalid');
+
+  await auth.createSession(res, user.id);
+  return { user: publicUser(user) };
+}
+
 module.exports = endpoint('POST', async (body, req, res) => {
   if (body.action === 'register') return register(body, req, res);
   if (body.action === 'login') return login(body, req, res);
+  if (body.action === 'reset') return reset(body, req, res);
   if (body.action === 'me') return { user: await auth.currentUser(req) };
   if (body.action === 'logout') {
     await auth.destroySession(req, res);

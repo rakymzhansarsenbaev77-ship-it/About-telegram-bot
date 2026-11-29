@@ -1,4 +1,4 @@
-// POST /api/orders — оформление и список заказов вошедшего покупателя
+// POST /api/orders — оформление, список и демо-оплата заказов вошедшего покупателя
 
 const db = require('../lib/supabase');
 const { endpoint, HttpError } = require('../lib/http');
@@ -58,14 +58,45 @@ async function createOrder(body, user) {
   return { order_id: orderId };
 }
 
+// ДЕМО-ОПЛАТА для учёбы: деньги не списываются и платёжного сервиса нет.
+// Покупатель сам отмечает свой заказ оплаченным, поэтому для настоящих продаж так нельзя
+async function payDemo(body, user) {
+  if (!Number.isInteger(body.id) || body.id < 1) throw new HttpError(400, 'invalid_data');
+  const mine = `orders?id=eq.${body.id}&user_id=eq.${db.value(user.id)}`;
+
+  // Отмечаем только свой, ещё не оплаченный и не отменённый заказ
+  const [paid] = await db.request(`${mine}&paid_at=is.null&status=neq.cancelled`, {
+    method: 'PATCH',
+    body: { paid_at: new Date().toISOString() },
+    prefer: 'return=representation',
+  });
+
+  if (!paid) {
+    const [order] = await db.request(`${mine}&select=paid_at`);
+    if (!order) throw new HttpError(404, 'not_found');
+    if (order.paid_at) return {}; // повторный клик: уже оплачен
+    throw new HttpError(409, 'cannot_pay');
+  }
+
+  try {
+    await sendTelegram(
+      `💳 Заказ №${paid.id} оплачен (ДЕМО, настоящих денег не было)\n\nСумма: ${money(paid.total)}\nПокупатель: ${user.name}`,
+    );
+  } catch (error) {
+    console.error(`Заказ №${paid.id}: уведомление об оплате не отправлено:`, error.message);
+  }
+  return {};
+}
+
 module.exports = endpoint('POST', async (body, req) => {
   const user = await requireUser(req);
   if (body.action === 'create') return createOrder(body, user);
+  if (body.action === 'pay') return payDemo(body, user);
   if (body.action === 'list') {
     return {
       orders: await db.request(
         `orders?user_id=eq.${db.value(user.id)}&order=created_at.desc&limit=100` +
-          '&select=id,items,total,phone,address,status,created_at',
+          '&select=id,items,total,phone,address,status,created_at,paid_at',
       ),
     };
   }

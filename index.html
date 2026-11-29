@@ -82,7 +82,8 @@
           <h2 id="order-success-title"></h2>
           <p>Мы свяжемся с вами для подтверждения.</p>
         </div>
-        <a class="btn" href="#orders">Мои заказы</a>
+        <button type="button" class="btn" id="pay-now">Оплатить сейчас (демо)</button>
+        <a class="btn secondary" href="#orders">Мои заказы</a>
       </div>
     </section>
 
@@ -113,6 +114,11 @@
               <input type="password" name="password" autocomplete="current-password" minlength="8" maxlength="128" required>
             </label>
             <button type="submit" class="btn">Войти</button>
+            <button type="button" class="link" id="forgot-button" aria-expanded="false">Забыли пароль?</button>
+            <p class="forgot" id="forgot" hidden>
+              Позвоните или напишите нам: <a id="forgot-phone"></a>.
+              Мы пришлём ссылку для нового пароля на номер, указанный при регистрации.
+            </p>
           </form>
 
           <form id="register-form" hidden>
@@ -150,6 +156,26 @@
       </div>
     </section>
 
+    <!-- Новый пароль по одноразовой ссылке (#reset=…) -->
+    <section class="view" data-view="reset" hidden>
+      <div class="box card">
+        <h1>Новый пароль</h1>
+        <p class="subtitle">Минимум 8 символов</p>
+        <form id="reset-form">
+          <label>
+            Новый пароль
+            <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+          </label>
+          <label>
+            Повторите пароль
+            <input type="password" name="repeat" autocomplete="new-password" minlength="8" maxlength="128" required>
+          </label>
+          <button type="submit" class="btn">Сохранить пароль</button>
+        </form>
+        <div class="error" id="reset-error" role="alert"></div>
+      </div>
+    </section>
+
     <!-- Админка: открывается по адресу с #admin -->
     <section class="view" data-view="admin" hidden>
       <div class="box card" id="admin-login">
@@ -174,6 +200,7 @@
         <div class="switch admin-switch" id="admin-switch">
           <button type="button" data-section="orders">Заказы</button>
           <button type="button" data-section="products">Товары</button>
+          <button type="button" data-section="users">Покупатели</button>
         </div>
         <div class="error" id="admin-error" role="alert"></div>
 
@@ -193,6 +220,14 @@
           <button type="button" class="btn add-product" id="add-product">+ Добавить товар</button>
           <ul class="list" id="admin-product-list"></ul>
           <p class="empty" id="admin-product-message"></p>
+        </div>
+
+        <div id="admin-users" hidden>
+          <div class="toolbar">
+            <input type="search" id="user-search" placeholder="Поиск: имя, email, телефон" aria-label="Поиск покупателя">
+          </div>
+          <ul class="list" id="admin-user-list"></ul>
+          <p class="empty" id="admin-user-message"></p>
         </div>
       </div>
     </section>
@@ -236,6 +271,39 @@
         <button type="submit" class="btn">Сохранить</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Демо-оплата: настоящих денег и ввода карты здесь нет -->
+  <dialog class="editor payment-dialog" id="payment">
+    <p class="demo-label">Демо-оплата</p>
+    <h2 id="payment-title"></h2>
+    <p class="payment-sum" id="payment-sum"></p>
+    <div class="fake-card" aria-hidden="true">
+      <span>Тестовая карта</span>
+      <strong>•••• •••• •••• 4242</strong>
+    </div>
+    <p class="hint">Учебная оплата: деньги не списываются, данные карты вводить не нужно.</p>
+    <div class="error" id="payment-error" role="alert"></div>
+    <div class="editor-actions">
+      <button type="button" class="btn secondary" id="payment-cancel">Отмена</button>
+      <button type="button" class="btn" id="payment-confirm">Оплатить</button>
+    </div>
+  </dialog>
+
+  <!-- Ссылка для нового пароля -->
+  <dialog class="editor" id="reset-dialog">
+    <h2>Ссылка для нового пароля</h2>
+    <p class="reset-user" id="reset-user"></p>
+    <label>
+      Ссылка
+      <input type="text" id="reset-url" readonly>
+    </label>
+    <p class="hint">Действует 1 час и только один раз. Отправляйте её только на номер, указанный при регистрации.</p>
+    <div class="editor-actions">
+      <button type="button" class="btn secondary" id="reset-close">Закрыть</button>
+      <button type="button" class="btn secondary" id="reset-copy">Скопировать</button>
+      <a class="btn" id="reset-whatsapp" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+    </div>
   </dialog>
 
   <div class="toast" id="toast" role="status"></div>
@@ -285,6 +353,10 @@
         <span class="status-badge"></span>
         <select class="status" aria-label="Статус заказа"></select>
       </div>
+      <div class="row payment-row">
+        <span class="payment"></span>
+        <button type="button" class="btn small pay">Оплатить (демо)</button>
+      </div>
     </li>
   </template>
 
@@ -301,6 +373,16 @@
         <em></em>
       </label>
       <button type="button" class="btn secondary small">Изменить</button>
+    </li>
+  </template>
+
+  <template id="admin-user-template">
+    <li class="item admin-user">
+      <div class="cart-info">
+        <h2></h2>
+        <p></p>
+      </div>
+      <button type="button" class="btn secondary small">Сбросить пароль</button>
     </li>
   </template>
 

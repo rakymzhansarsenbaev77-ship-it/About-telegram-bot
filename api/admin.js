@@ -1,12 +1,15 @@
-// POST /api/admin — заказы и товары. Только с паролем из ADMIN_PASSWORD
+// POST /api/admin — заказы, товары и покупатели. Только с паролем из ADMIN_PASSWORD
 
 const { createHash, timingSafeEqual } = require('crypto');
 const db = require('../lib/supabase');
 const { endpoint, HttpError } = require('../lib/http');
 const { clientIp, limit, resetLimit } = require('../lib/limit');
 const { productFields } = require('../lib/products');
+const { createResetToken } = require('../lib/auth');
 
 const STATUSES = ['new', 'progress', 'shipped', 'done', 'cancelled'];
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const hash = (value) => createHash('sha256').update(value).digest();
 
@@ -64,6 +67,19 @@ module.exports = endpoint('POST', async (body, req) => {
   if (body.action === 'product_create') return saveProduct(null, body.product);
   if (body.action === 'product_update' && Number.isInteger(body.id)) {
     return saveProduct(body.id, body.product);
+  }
+
+  if (body.action === 'users') {
+    // Хеш пароля не выбираем: админке он не нужен
+    return {
+      users: await db.request('users?select=id,name,email,phone,created_at&order=created_at.desc&limit=500'),
+    };
+  }
+
+  if (body.action === 'reset_link' && UUID.test(String(body.user_id))) {
+    const [user] = await db.request(`users?id=eq.${body.user_id}&select=id`);
+    if (!user) throw new HttpError(404, 'not_found');
+    return { token: await createResetToken(user.id) };
   }
 
   throw new HttpError(400, 'invalid_data');

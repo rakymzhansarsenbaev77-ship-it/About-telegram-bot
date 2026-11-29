@@ -563,7 +563,8 @@ a:focus-visible,
 /* Переключатели «Вход / Регистрация» и «Заказы / Товары» */
 .switch {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   gap: 4px;
   margin-bottom: 22px;
   padding: 5px;
@@ -631,7 +632,8 @@ a:focus-visible,
 }
 
 .cart-item,
-.admin-product {
+.admin-product,
+.admin-user {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -822,7 +824,7 @@ a:focus-visible,
 }
 
 .admin-switch {
-  max-width: 340px;
+  max-width: 480px;
 }
 
 .stats {
@@ -989,6 +991,7 @@ legend {
 
 .editor-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   margin-top: 16px;
@@ -996,6 +999,116 @@ legend {
 
 .editor-actions .btn {
   width: auto;
+}
+
+/* ----- Демо-оплата ----- */
+.payment-row {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.payment {
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.payment.paid {
+  color: #2f7d4f;
+}
+
+.payment.paid::before {
+  content: "✓ ";
+}
+
+.payment-dialog {
+  width: min(420px, calc(100% - 24px));
+  text-align: center;
+}
+
+.editor.payment-dialog h2 {
+  margin-bottom: 4px;
+}
+
+.demo-label {
+  display: inline-block;
+  margin-bottom: 12px;
+  padding: 4px 14px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #6b4300;
+  background: #ffe3a3;
+  border-radius: 999px;
+}
+
+.payment-sum {
+  margin-bottom: 16px;
+  font-family: var(--serif);
+  font-size: 34px;
+  font-weight: 700;
+}
+
+.fake-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 34px;
+  margin: 0 auto 16px;
+  padding: 18px 20px;
+  max-width: 320px;
+  text-align: left;
+  color: var(--cream);
+  background: linear-gradient(135deg, #6b3c1f, var(--dark));
+  border-radius: 16px;
+}
+
+.fake-card span {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent-light);
+}
+
+.fake-card strong {
+  font-size: 20px;
+  letter-spacing: 0.08em;
+}
+
+/* ----- Восстановление пароля ----- */
+.link {
+  display: block;
+  margin: 14px auto 0;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  border: none;
+}
+
+.forgot {
+  margin-top: 12px;
+  padding: 14px;
+  font-size: 14px;
+  text-align: center;
+  background: #f2e8dd;
+  border-radius: 14px;
+}
+
+.forgot a {
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.reset-user {
+  margin: -8px 0 16px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+a.btn.secondary:hover {
+  box-shadow: 0 8px 18px rgba(42, 26, 16, 0.12);
 }
 
 /* ----- Подвал и всплывающее сообщение ----- */

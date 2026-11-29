@@ -32,6 +32,8 @@ const MESSAGES = {
   database_error: 'Ошибка базы данных. Попробуйте ещё раз.',
   not_found: 'Запись не найдена. Обновите список.',
   name_taken: 'Товар с таким названием уже есть.',
+  reset_invalid: 'Ссылка недействительна или устарела. Попросите новую.',
+  cannot_pay: 'Этот заказ нельзя оплатить.',
   network: 'Не удалось связаться с сервером.',
 };
 
@@ -114,6 +116,7 @@ function setUser(user) {
     $('order-error').replaceChildren();
     $('order-success').hidden = true;
     $('cart-content').hidden = false;
+    $('payment').close();
     if (user) $('order-form').elements.phone.value = user.phone;
   }
   $('account-tab').textContent = user ? user.name : 'Войти';
@@ -293,6 +296,7 @@ function cartItems() {
 const cartTotal = () => cartItems().reduce((sum, i) => sum + i.price * i.quantity, 0);
 
 let sendingOrder = false;
+let lastOrder = null; // только что оформленный заказ, чтобы сразу предложить оплату
 let shownCount = 0;
 
 function renderCart() {
@@ -382,14 +386,12 @@ $('order-form').addEventListener('submit', async (event) => {
   renderCart();
   try {
     await cartQueue; // дожидаемся последних изменений корзины
-    const { order_id } = await api('/api/orders', {
-      action: 'create',
-      phone,
-      address,
-      expected_total: cartTotal(),
-    });
+    const total = cartTotal();
+    const { order_id } = await api('/api/orders', { action: 'create', phone, address, expected_total: total });
     if (state.user?.id !== owner) return;
     state.cart = [];
+    lastOrder = { id: order_id, total };
+    $('pay-now').hidden = false;
     $('order-success-title').textContent = `Заказ №${order_id} оформлен!`;
     $('cart-content').hidden = true;
     $('order-success').hidden = false;
@@ -432,6 +434,16 @@ function orderCard(order, forAdmin) {
   select.value = order.status;
   badge.hidden = forAdmin;
   select.hidden = !forAdmin;
+
+  const paid = Boolean(order.paid_at);
+  const cancelled = order.status === 'cancelled';
+  const payment = item.querySelector('.payment');
+  payment.textContent = paid ? 'Оплачен (демо)' : 'Не оплачен';
+  payment.classList.toggle('paid', paid);
+  const pay = item.querySelector('.pay');
+  pay.hidden = forAdmin || paid || cancelled;
+  pay.addEventListener('click', () => openPayment(order));
+  item.querySelector('.payment-row').hidden = cancelled && !paid;
   return item;
 }
 
@@ -460,6 +472,48 @@ async function loadOrders() {
     if (state.user?.id === owner && !sessionExpired(error)) $('orders-message').textContent = message(error);
   }
 }
+
+// ===== Демо-оплата =====
+// Учебная имитация: карту не спрашиваем и деньги не списываем
+
+let payingOrder = null;
+
+function openPayment(order) {
+  payingOrder = order.id;
+  $('payment-title').textContent = `Заказ №${order.id}`;
+  $('payment-sum').textContent = money(order.total);
+  $('payment-error').textContent = '';
+  $('payment').showModal();
+}
+
+$('pay-now').addEventListener('click', () => openPayment(lastOrder));
+$('payment-cancel').addEventListener('click', () => $('payment').close());
+
+$('payment-confirm').addEventListener('click', async () => {
+  const button = $('payment-confirm');
+  if (button.disabled || !state.user) return;
+  const id = payingOrder;
+  const owner = state.user.id;
+  button.disabled = true;
+  button.textContent = 'Обрабатываем…';
+  $('payment-error').textContent = '';
+  try {
+    await api('/api/orders', { action: 'pay', id });
+    if (state.user?.id !== owner) return;
+    if (lastOrder?.id === id) $('pay-now').hidden = true;
+    if (payingOrder === id) $('payment').close();
+    toast(`Заказ №${id} оплачен (демо)`);
+  } catch (error) {
+    if (state.user?.id !== owner || sessionExpired(error)) return;
+    $('payment-error').textContent = ['network', 'database_error'].includes(error.code)
+      ? 'Не удалось подтвердить оплату. Проверьте заказ в «Моих заказах».'
+      : message(error);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Оплатить';
+    if (currentView() === 'orders') loadOrders();
+  }
+});
 
 // ===== Вход и регистрация =====
 
@@ -524,6 +578,40 @@ for (const action of ['login', 'register']) {
   });
 }
 
+$('forgot-button').addEventListener('click', () => {
+  $('forgot').hidden = !$('forgot').hidden;
+  $('forgot-button').setAttribute('aria-expanded', !$('forgot').hidden);
+});
+
+// Ключ из ссылки вида #reset=…, которую выдаёт администратор
+const resetToken = () => location.hash.match(/^#reset=([a-f0-9]{64})$/)?.[1] || '';
+
+$('reset-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector('.btn');
+  const { password, repeat } = Object.fromEntries(new FormData(form));
+  if (button.disabled) return;
+  if (password !== repeat) {
+    $('reset-error').textContent = 'Пароли не совпадают';
+    return;
+  }
+  button.disabled = true;
+  $('reset-error').textContent = '';
+  try {
+    const { user } = await api('/api/auth', { action: 'reset', token: resetToken(), password });
+    form.reset();
+    setUser(user);
+    loadCart();
+    location.replace('#catalog'); // использованная ссылка не остаётся в истории
+    toast('Пароль изменён. Вы вошли.');
+  } catch (error) {
+    $('reset-error').textContent = message(error);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $('logout').addEventListener('click', async () => {
   $('logout-error').textContent = '';
   try {
@@ -543,6 +631,7 @@ let adminPassword = sessionStorage.getItem('admin-password') || '';
 let adminSection = 'orders';
 let adminOrders = [];
 let adminProducts = [];
+let adminUsers = [];
 let adminRequest = 0; // номер последней загрузки, чтобы не показать устаревший ответ
 
 const adminApi = (body, password = adminPassword) => api('/api/admin', { ...body, password });
@@ -555,6 +644,7 @@ function renderAdminAccess() {
   $('admin-tab').hidden = !adminPassword;
   $('admin-orders').hidden = adminSection !== 'orders';
   $('admin-products').hidden = adminSection !== 'products';
+  $('admin-users').hidden = adminSection !== 'users';
   document.querySelectorAll('#admin-switch button').forEach((button) => {
     button.setAttribute('aria-pressed', button.dataset.section === adminSection);
   });
@@ -613,15 +703,72 @@ function renderProducts(animate = false) {
   $('admin-product-message').textContent = adminProducts.length ? '' : 'Товаров пока нет';
 }
 
+// Ссылка, открывающая чат WhatsApp с готовым сообщением
+function whatsappLink(phone, text) {
+  let digits = phone.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('8')) digits = '7' + digits.slice(1);
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
+async function createResetLink(user, button) {
+  const question = `Создать ссылку для нового пароля?\n${user.name}, ${user.email}\nПрежняя ссылка перестанет работать.`;
+  if (!confirm(question)) return;
+  button.disabled = true;
+  $('admin-error').textContent = '';
+  try {
+    const { token } = await adminApi({ action: 'reset_link', user_id: user.id });
+    if (!adminPassword) return;
+    const url = `${location.origin}${location.pathname}#reset=${token}`;
+    $('reset-user').textContent = `${user.name} · ${user.phone}`;
+    $('reset-url').value = url;
+    $('reset-whatsapp').href = whatsappLink(user.phone, `Ссылка для нового пароля (действует 1 час): ${url}`);
+    $('reset-copy').textContent = 'Скопировать';
+    $('reset-dialog').showModal();
+  } catch (error) {
+    adminFailed(error);
+    toast(message(error));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderUsers(animate = false) {
+  const query = $('user-search').value.trim().toLowerCase();
+  // Телефон ищем по цифрам, чтобы не мешали пробелы и скобки
+  const digits = /^[\d\s()+-]+$/.test(query) ? query.replace(/\D/g, '') : '';
+  const visible = adminUsers.filter((u) =>
+    `${u.name} ${u.email} ${u.phone}`.toLowerCase().includes(query) ||
+    (digits && u.phone.replace(/\D/g, '').includes(digits)),
+  );
+
+  $('admin-user-list').replaceChildren(...visible.map((user, index) => {
+    const item = clone('admin-user-template');
+    item.querySelector('h2').textContent = user.name;
+    item.querySelector('p').textContent = `${user.email} · ${user.phone}`;
+    const button = item.querySelector('button');
+    button.addEventListener('click', () => createResetLink(user, button));
+    if (animate) animateItem(item, index);
+    return item;
+  }));
+  $('admin-user-message').textContent = visible.length ? '' : adminUsers.length ? 'Ничего не найдено' : 'Покупателей пока нет';
+}
+
+const adminList = (section) => ({ orders: adminOrders, products: adminProducts, users: adminUsers })[section];
+const renderSection = (section, animate) =>
+  ({ orders: renderOrders, products: renderProducts, users: renderUsers })[section](animate);
+
 function adminLogout(text = '') {
   adminPassword = '';
   adminOrders = [];
   adminProducts = [];
+  adminUsers = [];
   adminRequest++;
   sessionStorage.removeItem('admin-password');
   $('admin-list').replaceChildren();
   $('admin-product-list').replaceChildren();
+  $('admin-user-list').replaceChildren();
   $('editor').close();
+  $('reset-dialog').close();
   $('admin-login-error').textContent = text;
   renderAdminAccess();
 }
@@ -631,20 +778,20 @@ function adminFailed(error) {
   else $('admin-error').textContent = message(error);
 }
 
-// Загружает открытый раздел: заказы или товары
+// Загружает открытый раздел: заказы, товары или покупателей
 async function loadAdmin(animate = false) {
   const number = ++adminRequest;
   const section = adminSection;
   try {
-    const result = await adminApi({ action: section === 'orders' ? 'list' : 'products' });
+    const result = await adminApi({ action: section === 'orders' ? 'list' : section });
     if (number !== adminRequest) return;
     $('admin-error').textContent = '';
-    const old = section === 'orders' ? adminOrders : adminProducts;
     const fresh = result[section];
-    const changed = JSON.stringify(old) !== JSON.stringify(fresh);
+    const changed = JSON.stringify(adminList(section)) !== JSON.stringify(fresh);
     if (section === 'orders') adminOrders = fresh;
-    else adminProducts = fresh;
-    if (changed || animate) (section === 'orders' ? renderOrders : renderProducts)(animate);
+    else if (section === 'products') adminProducts = fresh;
+    else adminUsers = fresh;
+    if (changed || animate) renderSection(section, animate);
   } catch (error) {
     if (number === adminRequest) adminFailed(error);
   }
@@ -660,7 +807,7 @@ async function adminChange(body) {
   }
   await loadAdmin();
   // Перерисовываем всегда: если сохранить не вышло, вернётся прежнее значение
-  if (adminPassword) (adminSection === 'orders' ? renderOrders : renderProducts)();
+  if (adminPassword) renderSection(adminSection);
   if (failure) adminFailed(failure);
   return !failure;
 }
@@ -709,6 +856,24 @@ $('admin-product-list').addEventListener('change', async (event) => {
   const in_stock = event.target.checked;
   if (await adminChange({ action: 'product_update', id, product: { in_stock } })) {
     toast(in_stock ? 'Товар снова в наличии' : 'Отмечено: нет в наличии');
+  }
+});
+
+$('user-search').addEventListener('input', () => renderUsers());
+
+$('reset-close').addEventListener('click', () => $('reset-dialog').close());
+// Закрытое окно не хранит ссылку на странице
+$('reset-dialog').addEventListener('close', () => {
+  $('reset-url').value = '';
+  $('reset-whatsapp').removeAttribute('href');
+});
+$('reset-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('reset-url').value);
+    $('reset-copy').textContent = 'Скопировано ✓';
+  } catch {
+    $('reset-url').select();
+    $('reset-copy').textContent = 'Скопируйте вручную';
   }
 });
 
@@ -819,8 +984,12 @@ document.addEventListener('animationend', (event) => event.target.classList.remo
 
 // ===== Переключение разделов =====
 
-const VIEWS = ['catalog', 'cart', 'orders', 'account', 'admin'];
-const currentView = () => (VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'catalog');
+const VIEWS = ['catalog', 'cart', 'orders', 'account', 'reset', 'admin'];
+
+function currentView() {
+  const name = location.hash.slice(1).split('=')[0]; // #reset=ключ → reset
+  return VIEWS.includes(name) ? name : 'catalog';
+}
 
 function showView() {
   const name = currentView();
@@ -832,6 +1001,7 @@ function showView() {
     else link.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
+  $('payment').close();
 
   if (name !== 'account') {
     accountNote = '';
@@ -852,6 +1022,10 @@ function showView() {
   }
   if (name === 'orders') loadOrders();
   if (name === 'account') renderAccount();
+  if (name === 'reset') {
+    $('reset-form').hidden = !resetToken();
+    $('reset-error').textContent = resetToken() ? '' : MESSAGES.reset_invalid;
+  }
   if (name === 'admin') {
     renderAdminAccess();
     if (adminPassword) loadAdmin(true);
@@ -862,14 +1036,16 @@ function showView() {
 setInterval(() => {
   if (document.hidden) return;
   if (currentView() === 'orders') loadOrders();
-  // Не обновляем список, пока открыт выбор статуса или окно товара
-  const busy = document.activeElement.matches('.status') || $('editor').open;
+  // Не обновляем список, пока открыт выбор статуса или окно
+  const busy = document.activeElement.matches('.status') || $('editor').open || $('reset-dialog').open;
   if (currentView() === 'admin' && adminPassword && !busy) loadAdmin();
 }, 30000);
 
 async function start() {
   $('footer-phone').textContent = SHOP_PHONE;
   $('footer-phone').href = 'tel:' + SHOP_PHONE.replace(/\s/g, '');
+  $('forgot-phone').textContent = SHOP_PHONE;
+  $('forgot-phone').href = $('footer-phone').href;
   window.addEventListener('hashchange', showView);
   renderAdminAccess();
   renderCart();
