@@ -10,6 +10,12 @@ const STATUSES = {
   cancelled: 'Отменён',
 };
 
+// Фото из папки images, которые можно выбрать для товара в админке
+const PHOTOS = [
+  'espresso', 'ethiopia', 'colombia', 'brazil', 'drip',
+  'french-press', 'beans', 'latte', 'pour-over', 'chemex',
+].map((name) => `images/${name}.jpg`);
+
 const MESSAGES = {
   wrong_credentials: 'Неверный email или пароль',
   email_taken: 'Этот email уже зарегистрирован. Попробуйте войти.',
@@ -24,7 +30,8 @@ const MESSAGES = {
   no_database: 'В Vercel не заданы SUPABASE_URL или SUPABASE_SECRET_KEY.',
   no_tables: 'База не настроена: выполните SQL в Supabase.',
   database_error: 'Ошибка базы данных. Попробуйте ещё раз.',
-  not_found: 'Заказ не найден.',
+  not_found: 'Запись не найдена. Обновите список.',
+  name_taken: 'Товар с таким названием уже есть.',
   network: 'Не удалось связаться с сервером.',
 };
 
@@ -36,8 +43,10 @@ const message = (error) => MESSAGES[error.code] || 'Что-то пошло не 
 const state = {
   ready: false, // уже известно, вошёл ли покупатель
   user: null,
-  cart: [],
+  products: null, // каталог, пока не загружен — null
+  cart: [], // корзина вошедшего покупателя (хранится на сервере)
   cartLoaded: false,
+  cartError: '',
 };
 
 // Запрос к серверу. Без body — GET, с body — POST
@@ -76,12 +85,28 @@ function loginPrompt(element, text) {
   element.replaceChildren(link, ' ' + text);
 }
 
+// Показывает фото товара, а если его нет или оно не открылось — значок чашки
+function showPicture(container, url) {
+  const allowed = /^images\/[\w-]+\.(jpe?g|png|webp)$/i.test(url) || url.startsWith('https://');
+  if (!allowed) {
+    container.replaceChildren('☕');
+    return;
+  }
+  const image = document.createElement('img');
+  image.alt = '';
+  image.loading = 'lazy';
+  image.onerror = () => container.replaceChildren('☕');
+  image.src = url;
+  container.replaceChildren(image);
+}
+
 function setUser(user) {
   const changed = state.user?.id !== user?.id;
   state.user = user;
   if (changed) {
     state.cart = [];
     state.cartLoaded = false;
+    state.cartError = '';
     ordersShown = '';
     $('orders-list').replaceChildren();
     $('order-form').reset();
@@ -104,6 +129,33 @@ function sessionExpired(error) {
   return true;
 }
 
+// ===== Корзина без входа =====
+
+// Пока покупатель не вошёл, корзина лежит в его браузере
+const GUEST_KEY = 'guest-cart';
+let guestMemory = null; // запасной вариант, если браузер не даёт сохранять
+
+function readGuest() {
+  let items = guestMemory;
+  try {
+    items = items || JSON.parse(localStorage.getItem(GUEST_KEY));
+  } catch {}
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter((i) => Number.isInteger(i?.product_id) && i.product_id > 0 &&
+      Number.isInteger(i.quantity) && i.quantity >= 1 && i.quantity <= 99)
+    .slice(0, 50);
+}
+
+function writeGuest(items) {
+  try {
+    localStorage.setItem(GUEST_KEY, JSON.stringify(items));
+    guestMemory = null;
+  } catch {
+    guestMemory = items;
+  }
+}
+
 // ===== Каталог =====
 
 let catalogShown = '';
@@ -112,39 +164,39 @@ async function loadProducts() {
   if (!catalogShown) $('catalog-message').textContent = 'Загрузка…';
   try {
     const { products } = await api('/api/products');
+    state.products = products;
+    state.cartError = state.user ? state.cartError : '';
+    // Удалённые из каталога товары убираем из корзины без входа
+    const guest = readGuest();
+    const kept = guest.filter((i) => products.some((p) => p.id === i.product_id));
+    if (kept.length !== guest.length) writeGuest(kept);
+
     $('catalog-message').textContent = products.length ? '' : 'Товаров пока нет';
     const json = JSON.stringify(products);
-    if (json === catalogShown) return;
-    catalogShown = json;
-    $('products').replaceChildren(...products.map(productCard));
+    if (json !== catalogShown) {
+      catalogShown = json;
+      $('products').replaceChildren(...products.map(productCard));
+    }
   } catch (error) {
     $('catalog-message').textContent = `Не удалось загрузить каталог. ${message(error)}`;
+    if (!state.user && !state.products) state.cartError = message(error);
   }
+  renderCart();
 }
 
 function productCard(product, index) {
   const item = clone('product-template');
-  item.style.animationDelay = Math.min(index, 10) * 0.06 + 's';
-  item.querySelector('h2').textContent = product.name;
+  item.style.animationDelay = Math.min(index, 10) * 0.07 + 's';
+  item.classList.toggle('out', !product.in_stock);
+  item.querySelector('h3').textContent = product.name;
   item.querySelector('p').textContent = product.description;
   item.querySelector('.price').textContent = money(product.price);
-
-  if (product.image_url.startsWith('https://')) {
-    const image = document.createElement('img');
-    image.src = product.image_url;
-    image.alt = '';
-    image.onerror = () => image.replaceWith('☕');
-    item.querySelector('.picture').replaceChildren(image);
-  }
+  showPicture(item.querySelector('.picture'), product.image_url);
 
   const button = item.querySelector('button');
   button.textContent = product.in_stock ? 'В корзину' : 'Нет в наличии';
   button.disabled = !product.in_stock;
   button.addEventListener('click', async () => {
-    if (!state.user) {
-      askToLogin('Войдите или зарегистрируйтесь, чтобы добавить товар в корзину.');
-      return;
-    }
     button.disabled = true;
     if (await changeQuantity(product.id, 1)) toast('Добавлено в корзину');
     button.disabled = false;
@@ -152,26 +204,46 @@ function productCard(product, index) {
   return item;
 }
 
+$('to-products').addEventListener('click', () => {
+  $('catalog-start').scrollIntoView({ behavior: 'smooth' });
+});
+
 // ===== Корзина =====
 
 // Запросы корзины идут по очереди, чтобы быстрые клики не перебивали друг друга
 let cartQueue = Promise.resolve(true);
 
+// Берёт корзину с сервера. Всё, что было собрано без входа, сначала переносится туда
+async function syncCart(same) {
+  const guest = readGuest();
+  const { items } = await api('/api/cart', guest.length ? { action: 'merge', items: guest } : { action: 'list' });
+  if (guest.length) writeGuest([]);
+  if (!same()) return;
+  state.cart = items;
+  state.cartLoaded = true;
+}
+
 function queueCart(makeRequest) {
   const owner = state.user?.id;
-  const same = () => owner && state.user?.id === owner;
+  const same = () => Boolean(owner) && state.user?.id === owner;
 
   cartQueue = cartQueue.then(async () => {
     if (!same()) return false;
+    state.cartError = '';
     try {
       // Перед изменением нужно знать, что уже лежит в корзине
-      if (makeRequest && !state.cartLoaded) await updateCart({ action: 'list' }, same);
-      await updateCart(makeRequest ? makeRequest() : { action: 'list' }, same);
+      if (!makeRequest || !state.cartLoaded) await syncCart(same);
+      if (makeRequest) {
+        const { items } = await api('/api/cart', makeRequest());
+        if (same()) state.cart = items;
+      }
+      if (same()) renderCart();
       return true;
     } catch (error) {
       if (same() && !sessionExpired(error)) {
         toast(message(error));
-        if (!state.cartLoaded) $('cart-message').textContent = message(error);
+        if (!state.cartLoaded) state.cartError = message(error);
+        renderCart();
         if (error.code === 'unavailable') loadProducts();
       }
       return false;
@@ -180,44 +252,80 @@ function queueCart(makeRequest) {
   return cartQueue;
 }
 
-async function updateCart(body, same) {
-  const { items } = await api('/api/cart', body);
-  if (!same()) return;
-  state.cart = items;
-  state.cartLoaded = true;
-  renderCart();
-}
-
-// Загружает свежую корзину с сервера
+// Загружает свежую корзину
 const loadCart = () => queueCart(null);
 
 // step = 0 убирает товар из корзины
+const newQuantity = (current, step) => (step === 0 ? 0 : Math.min(99, Math.max(0, current + step)));
+
 function changeQuantity(productId, step) {
-  return queueCart(() => {
-    const current = state.cart.find((i) => i.product_id === productId)?.quantity || 0;
-    const quantity = step === 0 ? 0 : Math.min(99, Math.max(0, current + step));
-    return { action: 'set', product_id: productId, quantity };
+  const find = (items) => items.find((i) => i.product_id === productId)?.quantity || 0;
+
+  if (!state.user) {
+    const items = readGuest();
+    const quantity = newQuantity(find(items), step);
+    const next = items.some((i) => i.product_id === productId)
+      ? items.map((i) => (i.product_id === productId ? { product_id: productId, quantity } : i))
+      : [...items, { product_id: productId, quantity }];
+    writeGuest(next.filter((i) => i.quantity > 0));
+    renderCart();
+    return Promise.resolve(true);
+  }
+
+  return queueCart(() => ({
+    action: 'set',
+    product_id: productId,
+    quantity: newQuantity(find(state.cart), step),
+  }));
+}
+
+// Товары в корзине вместе с названиями и ценами
+function cartItems() {
+  if (state.user) return state.cart;
+  return readGuest().flatMap(({ product_id, quantity }) => {
+    const product = state.products?.find((p) => p.id === product_id);
+    if (!product) return [];
+    const { name, price, image_url, in_stock } = product;
+    return [{ product_id, name, price, image_url, in_stock, quantity }];
   });
 }
 
-const cartTotal = () => state.cart.reduce((sum, i) => sum + i.price * i.quantity, 0);
+const cartTotal = () => cartItems().reduce((sum, i) => sum + i.price * i.quantity, 0);
 
 let sendingOrder = false;
+let shownCount = 0;
 
 function renderCart() {
-  const count = state.cart.reduce((sum, i) => sum + i.quantity, 0);
-  $('cart-count').textContent = count;
-  $('cart-count').hidden = count === 0;
+  const stored = state.user ? state.cart : readGuest();
+  const count = stored.reduce((sum, i) => sum + i.quantity, 0);
+  const badge = $('cart-count');
+  badge.textContent = count;
+  badge.hidden = count === 0;
+  if (count > shownCount) {
+    badge.classList.remove('bump');
+    void badge.offsetWidth; // чтобы анимация запустилась заново
+    badge.classList.add('bump');
+  }
+  shownCount = count;
 
-  if (!state.ready) $('cart-message').textContent = 'Загрузка…';
-  else if (!state.user) loginPrompt($('cart-message'), 'чтобы пользоваться корзиной');
-  else if (!state.cartLoaded) $('cart-message').textContent = 'Загрузка…';
-  else if (!state.cart.length) $('cart-message').textContent = 'Корзина пуста';
-  else $('cart-message').textContent = '';
+  const loading = !state.ready || (state.user ? !state.cartLoaded : !state.products && count > 0);
+  const items = loading ? [] : cartItems();
 
-  $('cart-list').replaceChildren(...state.cart.map((product) => {
+  if (loading) {
+    $('cart-message').textContent = state.cartError || 'Загрузка…';
+  } else if (!items.length) {
+    const link = document.createElement('a');
+    link.href = '#catalog';
+    link.textContent = 'Перейти в каталог';
+    $('cart-message').replaceChildren('Корзина пуста. ', link);
+  } else {
+    $('cart-message').textContent = '';
+  }
+
+  $('cart-list').replaceChildren(...items.map((product) => {
     const item = clone('cart-template');
     item.classList.toggle('unavailable', !product.in_stock);
+    showPicture(item.querySelector('.thumb'), product.image_url);
     item.querySelector('h2').textContent = product.name;
     item.querySelector('p').textContent = product.in_stock ? money(product.price) : 'Нет в наличии: удалите товар';
     item.querySelector('.quantity span').textContent = product.quantity;
@@ -231,11 +339,21 @@ function renderCart() {
     return item;
   }));
 
-  $('checkout').hidden = state.cart.length === 0;
+  const unavailable = items.some((i) => !i.in_stock);
+  $('summary').hidden = items.length === 0;
   $('cart-total').textContent = money(cartTotal());
-  $('order-button').disabled = sendingOrder || state.cart.some((i) => !i.in_stock);
+  $('guest-checkout').hidden = Boolean(state.user);
+  $('order-form').hidden = !state.user;
+  $('order-button').disabled = sendingOrder || unavailable;
   $('order-button').textContent = sendingOrder ? 'Оформляем…' : 'Оформить заказ';
 }
+
+$('login-to-order').addEventListener('click', () => {
+  askToLogin('Войдите или зарегистрируйтесь, чтобы оформить заказ. Корзина сохранится.', 'cart');
+});
+
+// Корзину без входа могли изменить в другой вкладке браузера
+window.addEventListener('storage', () => renderCart());
 
 function showOrderError(error) {
   const known = ['cart_empty', 'unavailable', 'cart_changed', 'invalid_data', 'too_many_attempts'];
@@ -347,6 +465,7 @@ async function loadOrders() {
 
 let accountMode = 'login';
 let accountNote = '';
+let returnTo = ''; // куда вернуться после входа
 
 function renderAccount() {
   $('guest').hidden = Boolean(state.user);
@@ -354,7 +473,7 @@ function renderAccount() {
   $('account-note').textContent = accountNote;
   $('login-form').hidden = accountMode !== 'login';
   $('register-form').hidden = accountMode !== 'register';
-  document.querySelectorAll('.switch button').forEach((button) => {
+  document.querySelectorAll('#account-switch button').forEach((button) => {
     button.setAttribute('aria-pressed', button.dataset.mode === accountMode);
   });
   if (state.user) {
@@ -363,14 +482,15 @@ function renderAccount() {
   }
 }
 
-function askToLogin(note) {
+function askToLogin(note, back = '') {
   accountNote = note;
+  returnTo = back;
   $('account-error').textContent = '';
   renderAccount();
   location.hash = 'account';
 }
 
-document.querySelector('.switch').addEventListener('click', (event) => {
+$('account-switch').addEventListener('click', (event) => {
   const button = event.target.closest('button');
   if (!button) return;
   accountMode = button.dataset.mode;
@@ -388,11 +508,13 @@ for (const action of ['login', 'register']) {
     $('account-error').textContent = '';
     try {
       const { user } = await api('/api/auth', { ...Object.fromEntries(new FormData(form)), action });
+      const target = returnTo || 'catalog';
       form.reset();
       accountNote = '';
+      returnTo = '';
       setUser(user);
       loadCart();
-      location.hash = 'catalog';
+      location.hash = target;
       toast(`Здравствуйте, ${user.name}!`);
     } catch (error) {
       $('account-error').textContent = message(error);
@@ -418,7 +540,9 @@ $('logout').addEventListener('click', async () => {
 
 // Пароль помним, пока открыта эта вкладка браузера
 let adminPassword = sessionStorage.getItem('admin-password') || '';
+let adminSection = 'orders';
 let adminOrders = [];
+let adminProducts = [];
 let adminRequest = 0; // номер последней загрузки, чтобы не показать устаревший ответ
 
 const adminApi = (body, password = adminPassword) => api('/api/admin', { ...body, password });
@@ -429,9 +553,19 @@ function renderAdminAccess() {
   $('admin-login').hidden = Boolean(adminPassword);
   $('admin-panel').hidden = !adminPassword;
   $('admin-tab').hidden = !adminPassword;
+  $('admin-orders').hidden = adminSection !== 'orders';
+  $('admin-products').hidden = adminSection !== 'products';
+  document.querySelectorAll('#admin-switch button').forEach((button) => {
+    button.setAttribute('aria-pressed', button.dataset.section === adminSection);
+  });
 }
 
-function renderAdmin(animate = false) {
+const animateItem = (item, index) => {
+  item.classList.add('enter');
+  item.style.animationDelay = Math.min(index, 10) * 0.05 + 's';
+};
+
+function renderOrders(animate = false) {
   const stats = [['Всего', adminOrders.length]].concat(
     Object.entries(STATUSES).map(([status, label]) => [label, adminOrders.filter((o) => o.status === status).length]),
   );
@@ -457,21 +591,37 @@ function renderAdmin(animate = false) {
 
   $('admin-list').replaceChildren(...visible.map((order, index) => {
     const item = orderCard(order, true);
-    if (animate) {
-      item.classList.add('enter');
-      item.style.animationDelay = Math.min(index, 10) * 0.06 + 's';
-    }
+    if (animate) animateItem(item, index);
     return item;
   }));
   $('admin-message').textContent = visible.length ? '' : adminOrders.length ? 'Ничего не найдено' : 'Заказов пока нет';
 }
 
+function renderProducts(animate = false) {
+  $('admin-product-list').replaceChildren(...adminProducts.map((product, index) => {
+    const item = clone('admin-product-template');
+    item.dataset.id = product.id;
+    showPicture(item.querySelector('.thumb'), product.image_url);
+    item.querySelector('h2').textContent = product.name;
+    item.querySelector('p').textContent = money(product.price);
+    item.querySelector('input').checked = product.in_stock;
+    item.querySelector('em').textContent = product.in_stock ? 'В наличии' : 'Нет в наличии';
+    item.querySelector('button').addEventListener('click', () => openEditor(product));
+    if (animate) animateItem(item, index);
+    return item;
+  }));
+  $('admin-product-message').textContent = adminProducts.length ? '' : 'Товаров пока нет';
+}
+
 function adminLogout(text = '') {
   adminPassword = '';
   adminOrders = [];
+  adminProducts = [];
   adminRequest++;
   sessionStorage.removeItem('admin-password');
   $('admin-list').replaceChildren();
+  $('admin-product-list').replaceChildren();
+  $('editor').close();
   $('admin-login-error').textContent = text;
   renderAdminAccess();
 }
@@ -481,18 +631,38 @@ function adminFailed(error) {
   else $('admin-error').textContent = message(error);
 }
 
+// Загружает открытый раздел: заказы или товары
 async function loadAdmin(animate = false) {
   const number = ++adminRequest;
+  const section = adminSection;
   try {
-    const { orders } = await adminApi({ action: 'list' });
+    const result = await adminApi({ action: section === 'orders' ? 'list' : 'products' });
     if (number !== adminRequest) return;
     $('admin-error').textContent = '';
-    const changed = JSON.stringify(orders) !== JSON.stringify(adminOrders);
-    adminOrders = orders;
-    if (changed || animate) renderAdmin(animate);
+    const old = section === 'orders' ? adminOrders : adminProducts;
+    const fresh = result[section];
+    const changed = JSON.stringify(old) !== JSON.stringify(fresh);
+    if (section === 'orders') adminOrders = fresh;
+    else adminProducts = fresh;
+    if (changed || animate) (section === 'orders' ? renderOrders : renderProducts)(animate);
   } catch (error) {
     if (number === adminRequest) adminFailed(error);
   }
+}
+
+// Сохраняет изменение и перечитывает список с сервера
+async function adminChange(body) {
+  let failure;
+  try {
+    await adminApi(body);
+  } catch (error) {
+    failure = error;
+  }
+  await loadAdmin();
+  // Перерисовываем всегда: если сохранить не вышло, вернётся прежнее значение
+  if (adminPassword) (adminSection === 'orders' ? renderOrders : renderProducts)();
+  if (failure) adminFailed(failure);
+  return !failure;
 }
 
 $('admin-form').addEventListener('submit', async (event) => {
@@ -506,11 +676,12 @@ $('admin-form').addEventListener('submit', async (event) => {
     const { orders } = await adminApi({ action: 'list' }, password);
     adminPassword = password;
     adminOrders = orders;
+    adminSection = 'orders';
     sessionStorage.setItem('admin-password', password);
     form.reset();
     $('admin-error').textContent = '';
     renderAdminAccess();
-    renderAdmin(true);
+    renderOrders(true);
   } catch (error) {
     $('admin-login-error').textContent = message(error);
   } finally {
@@ -518,24 +689,113 @@ $('admin-form').addEventListener('submit', async (event) => {
   }
 });
 
-$('admin-list').addEventListener('change', async (event) => {
-  if (!event.target.matches('.status')) return;
-  const id = Number(event.target.closest('.order').dataset.id);
-  let failure;
-  try {
-    await adminApi({ action: 'status', id, status: event.target.value });
-  } catch (error) {
-    failure = error;
-  }
-  await loadAdmin();
-  renderAdmin(); // возвращаем прежний статус, если сохранить не вышло
-  if (failure) adminFailed(failure);
+$('admin-switch').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  adminSection = button.dataset.section;
+  $('admin-error').textContent = '';
+  renderAdminAccess();
+  loadAdmin(true);
 });
 
-$('search').addEventListener('input', () => renderAdmin());
-$('filter').addEventListener('change', () => renderAdmin(true));
+$('admin-list').addEventListener('change', (event) => {
+  if (!event.target.matches('.status')) return;
+  const id = Number(event.target.closest('.order').dataset.id);
+  adminChange({ action: 'status', id, status: event.target.value });
+});
+
+$('admin-product-list').addEventListener('change', async (event) => {
+  const id = Number(event.target.closest('.admin-product').dataset.id);
+  const in_stock = event.target.checked;
+  if (await adminChange({ action: 'product_update', id, product: { in_stock } })) {
+    toast(in_stock ? 'Товар снова в наличии' : 'Отмечено: нет в наличии');
+  }
+});
+
+$('search').addEventListener('input', () => renderOrders());
+$('filter').addEventListener('change', () => renderOrders(true));
 $('admin-refresh').addEventListener('click', () => loadAdmin(true));
 $('admin-logout').addEventListener('click', () => adminLogout());
+
+// ----- Окно товара -----
+
+const productForm = $('product-form');
+let editingId = null; // null — добавляем новый товар
+
+function markPhoto() {
+  const url = productForm.elements.image_url.value.trim();
+  $('gallery').querySelectorAll('button').forEach((button) => {
+    button.setAttribute('aria-pressed', button.dataset.url === url);
+  });
+}
+
+$('gallery').replaceChildren(...PHOTOS.map((url) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.dataset.url = url;
+  button.setAttribute('aria-label', 'Фото ' + url.slice(7, -4));
+  showPicture(button, url);
+  button.addEventListener('click', () => {
+    productForm.elements.image_url.value = url;
+    markPhoto();
+  });
+  return button;
+}));
+
+productForm.elements.image_url.addEventListener('input', markPhoto);
+
+function openEditor(product) {
+  editingId = product?.id ?? null;
+  productForm.reset();
+  const fields = productForm.elements;
+  fields.name.value = product?.name || '';
+  fields.description.value = product?.description || '';
+  fields.price.value = product?.price || '';
+  fields.in_stock.checked = product ? product.in_stock : true;
+  fields.image_url.value = product?.image_url || '';
+  $('editor-title').textContent = product ? 'Изменить товар' : 'Новый товар';
+  $('editor-error').textContent = '';
+  markPhoto();
+  $('editor').showModal();
+}
+
+$('add-product').addEventListener('click', () => openEditor(null));
+$('editor-cancel').addEventListener('click', () => $('editor').close());
+
+productForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = productForm.querySelector('[type="submit"]');
+  if (button.disabled) return;
+  const fields = productForm.elements;
+  const product = {
+    name: fields.name.value.trim(),
+    description: fields.description.value.trim(),
+    price: Number(fields.price.value),
+    image_url: fields.image_url.value.trim(),
+    in_stock: fields.in_stock.checked,
+  };
+  const body = editingId === null
+    ? { action: 'product_create', product }
+    : { action: 'product_update', id: editingId, product };
+
+  button.disabled = true;
+  $('editor-error').textContent = '';
+  try {
+    await adminApi(body);
+    $('editor').close();
+    toast(editingId === null ? 'Товар добавлен' : 'Товар сохранён');
+    loadAdmin();
+  } catch (error) {
+    if (error.code === 'wrong_password') adminLogout(message(error));
+    // Ответ мог потеряться: просим проверить список, прежде чем добавлять повторно
+    else if (error.code === 'network') {
+      $('editor-error').textContent = 'Нет ответа от сервера. Проверьте список товаров, прежде чем сохранять ещё раз.';
+      loadAdmin();
+    } else $('editor-error').textContent = message(error);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 // ===== Проверка полей =====
 
@@ -575,6 +835,7 @@ function showView() {
 
   if (name !== 'account') {
     accountNote = '';
+    returnTo = '';
     $('account-error').textContent = '';
   }
   if (name !== 'cart') {
@@ -587,6 +848,7 @@ function showView() {
   if (name === 'cart' && !sendingOrder) {
     renderCart();
     if (state.user) loadCart();
+    else loadProducts(); // свежие цены для корзины без входа
   }
   if (name === 'orders') loadOrders();
   if (name === 'account') renderAccount();
@@ -600,11 +862,14 @@ function showView() {
 setInterval(() => {
   if (document.hidden) return;
   if (currentView() === 'orders') loadOrders();
-  const choosing = document.activeElement.matches('.status'); // открыт выбор статуса
-  if (currentView() === 'admin' && adminPassword && !choosing) loadAdmin();
+  // Не обновляем список, пока открыт выбор статуса или окно товара
+  const busy = document.activeElement.matches('.status') || $('editor').open;
+  if (currentView() === 'admin' && adminPassword && !busy) loadAdmin();
 }, 30000);
 
 async function start() {
+  $('footer-phone').textContent = SHOP_PHONE;
+  $('footer-phone').href = 'tel:' + SHOP_PHONE.replace(/\s/g, '');
   window.addEventListener('hashchange', showView);
   renderAdminAccess();
   renderCart();

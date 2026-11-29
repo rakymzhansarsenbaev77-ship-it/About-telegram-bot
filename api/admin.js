@@ -1,13 +1,34 @@
-// POST /api/admin — все заказы и их статусы. Только с паролем из ADMIN_PASSWORD
+// POST /api/admin — заказы и товары. Только с паролем из ADMIN_PASSWORD
 
 const { createHash, timingSafeEqual } = require('crypto');
 const db = require('../lib/supabase');
 const { endpoint, HttpError } = require('../lib/http');
 const { clientIp, limit, resetLimit } = require('../lib/limit');
+const { productFields } = require('../lib/products');
 
 const STATUSES = ['new', 'progress', 'shipped', 'done', 'cancelled'];
 
 const hash = (value) => createHash('sha256').update(value).digest();
+
+// Добавляет товар (без id) или меняет существующий
+async function saveProduct(id, input) {
+  const fields = productFields(input, id !== null);
+  if (!fields) throw new HttpError(400, 'invalid_data');
+
+  let rows;
+  try {
+    rows = await db.request(id === null ? 'products' : `products?id=eq.${id}`, {
+      method: id === null ? 'POST' : 'PATCH',
+      body: fields,
+      prefer: 'return=representation',
+    });
+  } catch (error) {
+    if (error.code === '23505') throw new HttpError(409, 'name_taken');
+    throw error;
+  }
+  if (!rows.length) throw new HttpError(404, 'not_found');
+  return {};
+}
 
 module.exports = endpoint('POST', async (body, req) => {
   // Без пароля в настройках админка закрыта для всех
@@ -35,6 +56,14 @@ module.exports = endpoint('POST', async (body, req) => {
     });
     if (!rows.length) throw new HttpError(404, 'not_found');
     return {};
+  }
+
+  if (body.action === 'products') {
+    return { products: await db.request('products?select=*&order=id') };
+  }
+  if (body.action === 'product_create') return saveProduct(null, body.product);
+  if (body.action === 'product_update' && Number.isInteger(body.id)) {
+    return saveProduct(body.id, body.product);
   }
 
   throw new HttpError(400, 'invalid_data');
