@@ -207,8 +207,21 @@ function productCard(product, index) {
   return item;
 }
 
-$('to-products').addEventListener('click', () => {
-  $('catalog-start').scrollIntoView({ behavior: 'smooth' });
+// Кнопки первого экрана прокручивают к нужному блоку.
+// Обычные ссылки-якоря не подходят: адрес после # переключает разделы
+document.querySelectorAll('[data-scroll]').forEach((button) => {
+  button.addEventListener('click', () => $(button.dataset.scroll).scrollIntoView({ behavior: 'smooth' }));
+});
+
+// Нажатие на ссылку открытого каталога не меняет адрес, поэтому прокручиваем сами
+document.querySelectorAll('a[href="#catalog"]').forEach((link) => {
+  link.addEventListener('click', (event) => {
+    if (currentView() !== 'catalog') return;
+    event.preventDefault();
+    const list = link.closest('.footer nav');
+    if (list) $('catalog-start').scrollIntoView({ behavior: 'smooth' });
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
 });
 
 // ===== Корзина =====
@@ -993,6 +1006,7 @@ function currentView() {
 
 function showView() {
   const name = currentView();
+  document.body.dataset.view = name; // по нему стили выбирают фон и вид шапки
   document.querySelectorAll('main > .view').forEach((view) => {
     view.hidden = view.dataset.view !== name;
   });
@@ -1001,6 +1015,7 @@ function showView() {
     else link.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
+  markScrolled();
   $('payment').close();
 
   if (name !== 'account') {
@@ -1032,6 +1047,10 @@ function showView() {
   }
 }
 
+// Поверх фото шапка прозрачная, а после прокрутки получает фон
+const markScrolled = () => $('top').classList.toggle('scrolled', window.scrollY > 24);
+window.addEventListener('scroll', markScrolled, { passive: true });
+
 // Статусы и новые заказы подгружаются раз в 30 секунд, пока раздел на экране
 setInterval(() => {
   if (document.hidden) return;
@@ -1042,10 +1061,10 @@ setInterval(() => {
 }, 30000);
 
 async function start() {
-  $('footer-phone').textContent = SHOP_PHONE;
-  $('footer-phone').href = 'tel:' + SHOP_PHONE.replace(/\s/g, '');
-  $('forgot-phone').textContent = SHOP_PHONE;
-  $('forgot-phone').href = $('footer-phone').href;
+  document.querySelectorAll('[data-phone], #forgot-phone').forEach((link) => {
+    link.textContent = SHOP_PHONE;
+    link.href = 'tel:' + SHOP_PHONE.replace(/\s/g, '');
+  });
   window.addEventListener('hashchange', showView);
   renderAdminAccess();
   renderCart();

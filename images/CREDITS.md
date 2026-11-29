@@ -16,3 +16,7 @@
 | hero.jpg | Carli Jean | [stocksnap](https://stocksnap.io/photo/coffee-cafelatte-F9A95133A1) |
 | latte.jpg | Burst | [stocksnap](https://stocksnap.io/photo/barista-latte-V7HJ1MBGUP) |
 | pour-over.jpg | Kristin Hardwick | [stocksnap](https://stocksnap.io/photo/pour-over-UE2INO4TXK) |
+| bg-espresso.jpg, bg-espresso-small.jpg | Gold Coast Media Lab | [wikimedia](https://commons.wikimedia.org/wiki/File:Machine_pouring_coffee_(Unsplash).jpg) |
+| bg-beans.jpg | 大澤一志 | [wordpress](https://wordpress.org/photos/photo/766958710a/) |
+
+Шрифты в папке `fonts` (Cormorant Garamond и Manrope) распространяются по лицензии SIL Open Font License, тексты лицензий лежат рядом.
